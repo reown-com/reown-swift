@@ -63,7 +63,7 @@ class AuthRequestSubscriber {
                             let assertionId = payload.decryptedPayload.sha256().toHexString()
                             response = try await verifyClient.verify(.v1(assertionId: assertionId))
                         }
-                        let verifyContext = verifyClient.createVerifyContext(origin: response.origin, domain: payload.request.requester.metadata.url, isScam: response.isScam, isVerified: response.isVerified)
+                        let verifyContext = createVerifyContext(response: response, params: payload.request)
                         verifyContextStore.set(verifyContext, forKey: request.id.string)
                         onRequest?((request, verifyContext))
                     } catch {
@@ -74,6 +74,30 @@ class AuthRequestSubscriber {
                     }
                 }
             }.store(in: &publishers)
+    }
+
+    /// Validates the attested origin against both the requester's `metadata.url`
+    /// (the identity the wallet displays) and the SIWE `domain` (the domain the
+    /// signature is bound to). A `.valid` metadata result is downgraded when the
+    /// SIWE domain doesn't match, so a page can't get a valid badge while asking
+    /// for a signature it could replay on another domain.
+    private func createVerifyContext(response: VerifyResponse, params: SessionAuthenticateRequestParams) -> VerifyContext {
+        let metadataContext = verifyClient.createVerifyContext(
+            origin: response.origin,
+            domain: params.requester.metadata.url,
+            isScam: response.isScam,
+            isVerified: response.isVerified
+        )
+        guard metadataContext.validation == .valid else {
+            return metadataContext
+        }
+        let siweDomainContext = verifyClient.createVerifyContext(
+            origin: response.origin,
+            domain: params.authPayload.domain,
+            isScam: response.isScam,
+            isVerified: response.isVerified
+        )
+        return siweDomainContext.validation == .valid ? metadataContext : siweDomainContext
     }
 
     private func respondError(payload: SubscriptionPayload, reason: SignReasonCode) {
