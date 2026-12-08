@@ -16,7 +16,8 @@ public struct RelayClientFactory {
         guard let keyValueStorage = UserDefaults(suiteName: groupIdentifier) else {
             fatalError("Could not instantiate UserDefaults for a group identifier \(groupIdentifier)")
         }
-        let keychainStorage = KeychainStorage(serviceIdentifier: "com.walletconnect.sdk", accessGroup: groupIdentifier)
+        let keychainStorage = KeychainStorage(serviceIdentifier: ClientIdStorage.keychainServiceIdentifier, accessGroup: groupIdentifier)
+        let legacyKeychainStorage = KeychainStorage(serviceIdentifier: ClientIdStorage.legacyKeychainServiceIdentifier, accessGroup: groupIdentifier)
 
         let logger = ConsoleLogger(prefix: "🚄" ,loggingLevel: .off)
 
@@ -27,6 +28,7 @@ public struct RelayClientFactory {
             projectId: projectId,
             keyValueStorage: keyValueStorage,
             keychainStorage: keychainStorage,
+            legacyKeychainStorage: legacyKeychainStorage,
             socketFactory: socketFactory,
             socketConnectionType: socketConnectionType,
             networkMonitor: networkMonitor,
@@ -45,8 +47,32 @@ public struct RelayClientFactory {
         networkMonitor: NetworkMonitoring,
         logger: ConsoleLogging
     ) -> RelayClient {
+        create(
+            relayHost: relayHost,
+            projectId: projectId,
+            keyValueStorage: keyValueStorage,
+            keychainStorage: keychainStorage,
+            legacyKeychainStorage: nil,
+            socketFactory: socketFactory,
+            socketConnectionType: socketConnectionType,
+            networkMonitor: networkMonitor,
+            logger: logger
+        )
+    }
 
-        let clientIdStorage = ClientIdStorage(defaults: keyValueStorage, keychain: keychainStorage, logger: logger)
+    private static func create(
+        relayHost: String,
+        projectId: String,
+        keyValueStorage: KeyValueStorage,
+        keychainStorage: KeychainStorageProtocol,
+        legacyKeychainStorage: KeychainStorageProtocol?,
+        socketFactory: WebSocketFactory,
+        socketConnectionType: SocketConnectionType,
+        networkMonitor: NetworkMonitoring,
+        logger: ConsoleLogging
+    ) -> RelayClient {
+
+        let clientIdStorage = ClientIdStorage(defaults: keyValueStorage, keychain: keychainStorage, legacyKeychain: legacyKeychainStorage, logger: logger)
 
         let socketAuthenticator = ClientIdAuthenticator(
             clientIdStorage: clientIdStorage,

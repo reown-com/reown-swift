@@ -159,6 +159,18 @@ final class KeychainStorageTests: XCTestCase {
         }
     }
 
+    func testDeleteAllKeepsItemsOfOtherServices() throws {
+        let otherService = KeychainStorage(keychainService: fakeKeychain, serviceIdentifier: "other", accessGroup: "")
+        let privateKey = Curve25519.KeyAgreement.PrivateKey()
+        try sut.add(privateKey, forKey: defaultIdentifier)
+        try otherService.add(privateKey, forKey: defaultIdentifier)
+
+        try sut.deleteAll()
+
+        XCTAssertNil(try sut.readData(key: defaultIdentifier))
+        XCTAssertEqual(try otherService.read(key: defaultIdentifier), privateKey)
+    }
+
     func testDeleteAllFromCleanKeychain() {
         XCTAssertThrowsError(try sut.deleteAll()) { error in
             XCTAssert(error is KeychainError)

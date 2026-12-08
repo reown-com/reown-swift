@@ -14,15 +14,26 @@ public final class KeychainStorage: KeychainStorageProtocol {
     private let synchronizationQueue = DispatchQueue(label: "com.yourapp.KeychainStorage")
 
     private let secItem: KeychainServiceProtocol
+    private let accountsToPreserve: (() -> Set<String>)?
 
-    public init(
+    public convenience init(
         keychainService: KeychainServiceProtocol = KeychainServiceWrapper(),
         serviceIdentifier: String,
         accessGroup: String
     ) {
+        self.init(keychainService: keychainService, serviceIdentifier: serviceIdentifier, accessGroup: accessGroup, accountsToPreserve: nil)
+    }
+
+    public init(
+        keychainService: KeychainServiceProtocol = KeychainServiceWrapper(),
+        serviceIdentifier: String,
+        accessGroup: String,
+        accountsToPreserve: (() -> Set<String>)?
+    ) {
         self.secItem = keychainService
         self.accessGroup = accessGroup
         self.service = serviceIdentifier
+        self.accountsToPreserve = accountsToPreserve
     }
 
     public func add<T>(_ item: T, forKey key: String) throws where T: GenericPasswordConvertible {
@@ -116,10 +127,42 @@ public final class KeychainStorage: KeychainStorageProtocol {
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service
         ] as [String: Any]
+
+        if let accountsToPreserve {
+            try deleteAll(in: query, except: accountsToPreserve())
+            return
+        }
+
         let status = secItem.delete(query as CFDictionary)
         guard status == errSecSuccess else {
             throw KeychainError(status)
         }
+    }
+
+    private func deleteAll(in serviceQuery: [String: Any], except preservedAccounts: Set<String>) throws {
+        var itemQuery = serviceQuery
+        itemQuery[kSecUseDataProtectionKeychain as String] = true
+        itemQuery[kSecAttrAccessGroup as String] = accessGroup
+        var search = itemQuery
+        search[kSecMatchLimit as String] = kSecMatchLimitAll
+        search[kSecReturnAttributes as String] = true
+
+        var result: CFTypeRef?
+        let status = secItem.copyMatching(search as CFDictionary, &result)
+        if status == errSecItemNotFound { return }
+        guard status == errSecSuccess else { throw KeychainError(status) }
+        guard let attributes = result as? [[String: Any]] else { throw KeychainError(errSecInternalError) }
+
+        let accounts = Set(attributes.compactMap { $0[kSecAttrAccount as String] as? String })
+        var firstFailure: OSStatus?
+        for account in accounts.subtracting(preservedAccounts) {
+            itemQuery[kSecAttrAccount as String] = account
+            let status = secItem.delete(itemQuery as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound && firstFailure == nil {
+                firstFailure = status
+            }
+        }
+        if let firstFailure { throw KeychainError(firstFailure) }
     }
 
     private func buildBaseServiceQuery(for key: String) -> [CFString: Any] {
