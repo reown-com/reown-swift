@@ -17,22 +17,17 @@ class SessionRequestsProvider {
 
     func emitRequestIfPending() {
         let now = Date()
-        if let lastEmitTime = lastEmitTime {
-            // Check if the time interval since 'lastEmitTime' is less than 'debounceInterval'
-            if now.timeIntervalSince(lastEmitTime) < debounceInterval {
-                //    print("🚨 Debounce interval not yet elapsed since last emit.")
-                return
-            } else {
-                //   print("✅ Enough time has elapsed since last emit.")
-            }
-        } else {
-            // print("⚠️ 'lastEmitTime' is nil. Proceeding with operation.")
+        if let lastEmitTime = lastEmitTime, now.timeIntervalSince(lastEmitTime) < debounceInterval {
+            return
         }
 
-        self.lastEmitTime = now
-
-        if let oldestRequest = self.historyService.getPendingRequestsSortedByTimestamp().first {
-            self.sessionRequestPublisherSubject.send(oldestRequest)
+        guard let oldestRequest = historyService.getPendingRequestsSortedByTimestamp().first else {
+            // Nothing was emitted, so this call must not debounce the next one. Otherwise a request
+            // that arrives within the debounce interval of an empty check is never delivered.
+            return
         }
+
+        lastEmitTime = now
+        sessionRequestPublisherSubject.send(oldestRequest)
     }
 }
