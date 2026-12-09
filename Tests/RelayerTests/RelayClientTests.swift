@@ -211,6 +211,24 @@ final class RelayClientTests: XCTestCase {
         XCTAssertEqual(dispatcher.getRequestsSent().count, 2)
     }
 
+    func testProposeSessionWaitsForRelayAcknowledgement() {
+        dispatcher.respondsToRequests = false
+
+        let proposed = expectation(description: "Propose session completes")
+        let notProposedYet = expectation(description: "Propose session completes before the acknowledgement")
+        notProposedYet.isInverted = true
+        Task {
+            try await sut.proposeSession(pairingTopic: String.randomTopic(), sessionProposal: "proposal", correlationId: nil)
+            notProposedYet.fulfill()
+            proposed.fulfill()
+        }
+        wait(for: [notProposedYet], timeout: 0.3)
+        XCTAssertTrue(dispatcher.sent)
+
+        dispatcher.respondToLastRequest()
+        wait(for: [proposed], timeout: 2)
+    }
+
     private func waitForHeldSends(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(2)
         while dispatcher.heldSendsCount < count, Date() < deadline {
