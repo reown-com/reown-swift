@@ -73,16 +73,20 @@ public final class SubscriptionsTracker: SubscriptionsTracking {
 final class SubscriptionsTrackerMock: SubscriptionsTracking {
     var isSubscribedReturnValue: Bool = false
     private var subscriptions: [String: String] = [:]
+    private let lock = NSLock()
 
     func setSubscription(for topic: String, id: String) {
+        lock.lock(); defer { lock.unlock() }
         subscriptions[topic] = id
     }
 
     func getSubscription(for topic: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
         return subscriptions[topic]
     }
 
     func removeSubscription(for topic: String) {
+        lock.lock(); defer { lock.unlock() }
         subscriptions[topic] = nil
     }
 
@@ -91,6 +95,7 @@ final class SubscriptionsTrackerMock: SubscriptionsTracking {
     }
 
     func getTopics() -> [String] {
+        lock.lock(); defer { lock.unlock() }
         return Array(subscriptions.keys)
     }
 }
