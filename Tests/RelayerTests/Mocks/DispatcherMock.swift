@@ -20,6 +20,28 @@ class DispatcherMock: Dispatching {
     var lastMessage: String = ""
     var onMessage: ((String) -> Void)?
     var lastConnectUnconditionally: Bool?
+    /// Every message handed to the socket, in order.
+    private(set) var sentMessages = [String]()
+    /// While true, async sends wait for `releaseHeldSends()`, like a send waiting for the socket to connect.
+    var holdSends = false
+    private var heldSends = [CheckedContinuation<Void, Never>]()
+    private let lock = NSLock()
+
+    var heldSendsCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return heldSends.count
+    }
+
+    func releaseHeldSends() {
+        lock.lock()
+        let held = heldSends
+        heldSends = []
+        holdSends = false
+        lock.unlock()
+        held.forEach { $0.resume() }
+    }
+
+    static func subscriptionId(for topic: String) -> String { "sub-id-\(topic)" }
 
     func protectedSend(_ string: String, connectUnconditionally: Bool, completion: @escaping (Error?) -> Void) {
         lastConnectUnconditionally = connectUnconditionally
@@ -37,6 +59,13 @@ class DispatcherMock: Dispatching {
 
     func protectedSend(_ string: String, connectUnconditionally: Bool) async throws {
         lastConnectUnconditionally = connectUnconditionally
+        if holdSends {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                heldSends.append(continuation)
+                lock.unlock()
+            }
+        }
         try await send(string)
     }
 
@@ -51,12 +80,23 @@ class DispatcherMock: Dispatching {
     func send(_ string: String, completion: @escaping (Error?) -> Void) {
         sent = true
         lastMessage = string
+        lock.lock()
+        sentMessages.append(string)
+        lock.unlock()
 
         usleep(20)
         if let data = string.data(using: .utf8),
            let request = try? JSONDecoder().decode(RPCRequest.self, from: data) {
-            // Simulate the response
-            let response = RPCResponse(matchingRequest: request, result: (AnyCodable(true)))
+            // Simulate the response: subscription ids for subscribes, an acknowledgement otherwise
+            let result: AnyCodable
+            if let params = try? request.params?.get(BatchSubscribe.Params.self) {
+                result = AnyCodable(params.topics.map(Self.subscriptionId))
+            } else if request.method == Subscribe(params: .init(topic: "")).method, let params = try? request.params?.get(Subscribe.Params.self) {
+                result = AnyCodable(Self.subscriptionId(for: params.topic))
+            } else {
+                result = AnyCodable(true)
+            }
+            let response = RPCResponse(matchingRequest: request, result: result)
             // Trigger the onMessage with the response to simulate an instant acknowledgment
             if let jsonResponse = try? response.asJSONEncodedString() {
                 self.onMessage?(jsonResponse)
@@ -69,6 +109,11 @@ class DispatcherMock: Dispatching {
 }
 
 extension DispatcherMock {
+
+    func getRequestsSent() -> [RPCRequest] {
+        lock.lock(); defer { lock.unlock() }
+        return sentMessages.compactMap { try? JSONDecoder().decode(RPCRequest.self, from: Data($0.utf8)) }
+    }
 
     func getLastRequestSent() -> RPCRequest {
         let data = lastMessage.data(using: .utf8)!

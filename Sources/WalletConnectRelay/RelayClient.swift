@@ -60,6 +60,15 @@ public final class RelayClient {
 
     private let concurrentQueue = DispatchQueue(label: "com.walletconnect.sdk.relay_client", qos: .utility, attributes: .concurrent)
 
+    /// A subscribe request that has not been written to the socket yet, typically because the socket is still connecting.
+    private struct UnsentSubscribe {
+        let id: UUID
+        let connectUnconditionally: Bool
+        let task: Task<Void, Error>
+    }
+    private var unsentSubscribes = [String: UnsentSubscribe]()
+    private let unsentSubscribesLock = NSLock()
+
     public var logsPublisher: AnyPublisher<Log, Never> {
         logger.logsPublisher
             .eraseToAnyPublisher()
@@ -135,30 +144,21 @@ public final class RelayClient {
         
         logger.debug("[Publish] Sending payload on topic: \(topic)")
 
+        // Listen before sending: the relay can acknowledge before the send returns.
+        let acknowledgement = PendingRelayResponse(requestAcknowledgePublisher.filter { $0 == request.id })
+        defer { acknowledgement.cancel() }
+
         try await dispatcher.protectedSend(message, connectUnconditionally: true)
 
-        return try await withUnsafeThrowingContinuation { continuation in
-            var cancellable: AnyCancellable?
-            cancellable = requestAcknowledgePublisher
-                .filter { $0 == request.id }
-                .setFailureType(to: RelayError.self)
-                .timeout(.seconds(60), scheduler: concurrentQueue, customError: { .requestTimeout })
-                .sink(receiveCompletion: { [unowned self] result in
-                    switch result {
-                    case .failure(let error):
-                        cancellable?.cancel()
-                        logger.debug("[Publish] Relay request timeout for topic: \(topic)")
-                        continuation.resume(throwing: error)
-                    case .finished: break
-                    }
-                }, receiveValue: { [unowned self] _ in
-                    cancellable?.cancel()
-                    logger.debug("[Publish] Published payload on topic: \(topic)")
-                    continuation.resume(returning: ())
-                })
+        do {
+            _ = try await acknowledgement.value(timeout: .seconds(60), queue: concurrentQueue)
+            logger.debug("[Publish] Published payload on topic: \(topic)")
+        } catch {
+            logger.debug("[Publish] Relay request timeout for topic: \(topic)")
+            throw error
         }
     }
-    
+
     public func proposeSession(pairingTopic: String, sessionProposal: String, correlationId: RPCID?) async throws {
         let request = ProposeSession(params: .init(pairingTopic: pairingTopic, sessionProposal: sessionProposal, correlationId: correlationId)).asRPCRequest()
         let message = try request.asJSONEncodedString()
@@ -189,18 +189,9 @@ public final class RelayClient {
         topicsTracker.addTopics([topic])
         logger.debug("[Subscribe] Subscribing to topic: \(topic)")
 
-        let rpc = Subscribe(params: .init(topic: topic))
-        let request = rpc.asRPCRequest()
-        let message = try request.asJSONEncodedString()
-
-        try await dispatcher.protectedSend(message, connectUnconditionally: connectUnconditionally)
-
-        // Wait for relay's subscription response
-        try await waitForSubscriptionResponse(
-            requestId: request.id!,
-            topics: [topic],
-            logPrefix: "[Subscribe]"
-        )
+        try await subscribe(topics: [topic], connectUnconditionally: connectUnconditionally, logPrefix: "[Subscribe]") {
+            Subscribe(params: .init(topic: $0[0])).asRPCRequest()
+        }
     }
 
     public func batchSubscribe(topics: [String]) async throws {
@@ -209,66 +200,116 @@ public final class RelayClient {
         guard !topics.isEmpty else { return }
         logger.debug("[BatchSubscribe] Subscribing to topics: \(topics)")
 
-        let rpc = BatchSubscribe(params: .init(topics: topics))
-        let request = rpc.asRPCRequest()
-        let message = try request.asJSONEncodedString()
+        try await subscribe(topics: topics, connectUnconditionally: false, logPrefix: "[BatchSubscribe]") {
+            BatchSubscribe(params: .init(topics: $0)).asRPCRequest()
+        }
+    }
 
-        try await dispatcher.protectedSend(message)
+    /// Subscribes to `topics` and returns once the relay has confirmed every one of them.
+    ///
+    /// A topic that already has a request waiting to be sent shares that request. Without this,
+    /// a subscribe that opens the socket is sent again by each resubscription that runs on connect.
+    private func subscribe(
+        topics: [String],
+        connectUnconditionally: Bool,
+        logPrefix: String,
+        makeRequest: @escaping ([String]) -> RPCRequest
+    ) async throws {
+        let requests = unsentSubscribeRequests(for: topics, connectUnconditionally: connectUnconditionally) { [self] newTopics, sendStarted in
+            let request = makeRequest(newTopics)
 
-        // Same wait, but for multiple topics
-        try await waitForSubscriptionResponse(
-            requestId: request.id!,
-            topics: topics,
-            logPrefix: "[BatchSubscribe]"
-        )
+            // Listen before sending: the relay can respond before the send returns.
+            let response = pendingSubscriptionResponse(requestId: request.id)
+            defer { response.cancel() }
+
+            do {
+                let message = try request.asJSONEncodedString()
+                try await dispatcher.protectedSend(message, connectUnconditionally: connectUnconditionally)
+            } catch {
+                sendStarted()
+                throw error
+            }
+            sendStarted()
+
+            try await waitForSubscriptionResponse(response, topics: newTopics, logPrefix: logPrefix)
+        }
+        for request in requests {
+            try await request.value
+        }
+    }
+
+    /// Returns the requests that cover `topics`: the ones already waiting to be sent, plus one new
+    /// request for the topics that have none. The new request calls `sendStarted` once it stops waiting.
+    private func unsentSubscribeRequests(
+        for topics: [String],
+        connectUnconditionally: Bool,
+        send: @escaping (_ topics: [String], _ sendStarted: @escaping () -> Void) async throws -> Void
+    ) -> [Task<Void, Error>] {
+        unsentSubscribesLock.lock()
+        defer { unsentSubscribesLock.unlock() }
+
+        var requests = [Task<Void, Error>]()
+        var newTopics = [String]()
+        for topic in topics {
+            // A request that only sends on an open socket cannot stand in for one that must connect.
+            if let unsent = unsentSubscribes[topic], unsent.connectUnconditionally || !connectUnconditionally {
+                requests.append(unsent.task)
+            } else {
+                newTopics.append(topic)
+            }
+        }
+        guard !newTopics.isEmpty else { return requests }
+
+        let id = UUID()
+        let task = Task {
+            try await send(newTopics) {
+                self.forgetUnsentSubscribe(id: id, topics: newTopics)
+            }
+        }
+        let unsent = UnsentSubscribe(id: id, connectUnconditionally: connectUnconditionally, task: task)
+        for topic in newTopics {
+            unsentSubscribes[topic] = unsent
+        }
+        requests.append(task)
+        return requests
+    }
+
+    private func forgetUnsentSubscribe(id: UUID, topics: [String]) {
+        unsentSubscribesLock.lock()
+        defer { unsentSubscribesLock.unlock() }
+        for topic in topics where unsentSubscribes[topic]?.id == id {
+            unsentSubscribes[topic] = nil
+        }
+    }
+
+    private func pendingSubscriptionResponse(requestId: RPCID?) -> PendingRelayResponse<(RPCID?, [String])> {
+        PendingRelayResponse(subscriptionResponsePublisher.filter { $0.0 == requestId })
     }
 
     private func waitForSubscriptionResponse(
-        requestId: RPCID,
+        _ response: PendingRelayResponse<(RPCID?, [String])>,
         topics: [String],
         logPrefix: String
     ) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            var cancellable: AnyCancellable?
+        let subscriptionIds: [String]
+        do {
+            // The 30-second timeout starts once the request has been sent
+            subscriptionIds = try await response.value(timeout: .seconds(30), queue: concurrentQueue).1
+        } catch {
+            logger.debug("\(logPrefix) Relay request timeout for topics: \(topics)")
+            throw error
+        }
+        logger.debug("\(logPrefix) Subscribed to topics: \(topics)")
 
-            cancellable = subscriptionResponsePublisher
-                // Only handle responses matching this request ID
-                .filter { $0.0 == requestId }
-                // Convert Never to RelayError so we can throw on timeout
-                .setFailureType(to: RelayError.self)
-                // Enforce a 30-second timeout
-                .timeout(.seconds(30), scheduler: concurrentQueue, customError: { .requestTimeout })
-                .sink(
-                    receiveCompletion: { [unowned self] completion in
-                        switch completion {
-                        case .failure(let error):
-                            cancellable?.cancel()
-                            logger.debug("\(logPrefix) Relay request timeout for topics: \(topics)")
-                            continuation.resume(throwing: error)
-                        case .finished:
-                            // Not typically called in this pattern, but required by Combine
-                            break
-                        }
-                    },
-                    receiveValue: { [unowned self] (_, subscriptionIds) in
-                        cancellable?.cancel()
-                        logger.debug("\(logPrefix) Subscribed to topics: \(topics)")
+        // Check ID counts, warn if mismatch
+        guard topics.count == subscriptionIds.count else {
+            logger.warn("\(logPrefix) Number of returned subscription IDs != number of topics")
+            return
+        }
 
-                        // Check ID counts, warn if mismatch
-                        guard topics.count == subscriptionIds.count else {
-                            logger.warn("\(logPrefix) Number of returned subscription IDs != number of topics")
-                            continuation.resume(returning: ())
-                            return
-                        }
-
-                        // Track each subscription
-                        for (i, topic) in topics.enumerated() {
-                            subscriptionsTracker.setSubscription(for: topic, id: subscriptionIds[i])
-                        }
-
-                        continuation.resume(returning: ())
-                    }
-                )
+        // Track each subscription
+        for (i, topic) in topics.enumerated() {
+            subscriptionsTracker.setSubscription(for: topic, id: subscriptionIds[i])
         }
     }
 
