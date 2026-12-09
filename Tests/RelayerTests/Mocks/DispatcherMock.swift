@@ -41,6 +41,13 @@ class DispatcherMock: Dispatching {
         held.forEach { $0.resume() }
     }
 
+    /// While false, the simulated relay does not respond; deliver a response with `respondToLastRequest()`.
+    var respondsToRequests = true
+
+    func respondToLastRequest() {
+        respond(to: lastMessage)
+    }
+
     static func subscriptionId(for topic: String) -> String { "sub-id-\(topic)" }
 
     func protectedSend(_ string: String, connectUnconditionally: Bool, completion: @escaping (Error?) -> Void) {
@@ -85,6 +92,12 @@ class DispatcherMock: Dispatching {
         lock.unlock()
 
         usleep(20)
+        if respondsToRequests {
+            respond(to: string)
+        }
+    }
+
+    private func respond(to string: String) {
         if let data = string.data(using: .utf8),
            let request = try? JSONDecoder().decode(RPCRequest.self, from: data) {
             // Simulate the response: subscription ids for subscribes, an acknowledgement otherwise

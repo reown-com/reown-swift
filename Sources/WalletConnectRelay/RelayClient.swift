@@ -162,7 +162,21 @@ public final class RelayClient {
     public func proposeSession(pairingTopic: String, sessionProposal: String, correlationId: RPCID?) async throws {
         let request = ProposeSession(params: .init(pairingTopic: pairingTopic, sessionProposal: sessionProposal, correlationId: correlationId)).asRPCRequest()
         let message = try request.asJSONEncodedString()
+
+        // Listen before sending: the relay can acknowledge before the send returns.
+        let acknowledgement = PendingRelayResponse(requestAcknowledgePublisher.filter { $0 == request.id })
+        defer { acknowledgement.cancel() }
+
         try await dispatcher.protectedSend(message, connectUnconditionally: true)
+
+        // Return only once the relay holds the proposal. A wallet that subscribes to the pairing
+        // topic while the relay is still handling this request is not sent the proposal.
+        do {
+            _ = try await acknowledgement.value(timeout: .seconds(60), queue: concurrentQueue)
+        } catch {
+            logger.debug("[ProposeSession] Relay request timeout for topic: \(pairingTopic)")
+            throw error
+        }
         topicsTracker.addTopics([pairingTopic])
         subscriptionsTracker.setSubscription(for: pairingTopic, id: UUID().uuidString)
     }
