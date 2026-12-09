@@ -217,13 +217,13 @@ public final class RelayClient {
     ) async throws {
         let requests = unsentSubscribeRequests(for: topics, connectUnconditionally: connectUnconditionally) { [self] newTopics, sendStarted in
             let request = makeRequest(newTopics)
-            let message = try request.asJSONEncodedString()
 
             // Listen before sending: the relay can respond before the send returns.
             let response = pendingSubscriptionResponse(requestId: request.id)
             defer { response.cancel() }
 
             do {
+                let message = try request.asJSONEncodedString()
                 try await dispatcher.protectedSend(message, connectUnconditionally: connectUnconditionally)
             } catch {
                 sendStarted()
