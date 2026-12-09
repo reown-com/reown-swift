@@ -119,7 +119,7 @@ final class MockHistoryService: HistoryServiceProtocol {
     }
     
     func getPendingRequestsSortedByTimestamp() -> [(request: Request, context: VerifyContext?)] {
-        fatalError("Unimplemented")
+        pendingRequests
     }
 }
 #endif
