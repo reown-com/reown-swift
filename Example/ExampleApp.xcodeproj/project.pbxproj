@@ -1765,6 +1765,7 @@
 				84943C792A9BA206007EBAC2 /* XCRemoteSwiftPackageReference "mixpanel-swift" */,
 				84AEC2522B4D43CD00E27A5B /* XCRemoteSwiftPackageReference "SwiftMessages" */,
 				844511B82C8B6BC800A6A86C /* XCRemoteSwiftPackageReference "atlantis" */,
+				A1B2C3D4E5F60718293A4B5C /* XCLocalSwiftPackageReference "LocalPackages/YttriumUtilsWrapper" */,
 			);
 			productRefGroup = 764E1D3D26F8D3FC00A1FB15 /* Products */;
 			projectDirPath = "";
@@ -2886,9 +2887,17 @@
 		};
 /* End XCRemoteSwiftPackageReference section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		A1B2C3D4E5F60718293A4B5C /* XCLocalSwiftPackageReference "LocalPackages/YttriumUtilsWrapper" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = LocalPackages/YttriumUtilsWrapper;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		44713A9F2E46420A00E3027A /* YttriumUtilsWrapper */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = A1B2C3D4E5F60718293A4B5C /* XCLocalSwiftPackageReference "LocalPackages/YttriumUtilsWrapper" */;
 			productName = YttriumUtilsWrapper;
 		};
 		44783BA62EE0BA550056AB20 /* YttriumWrapper */ = {

@@ -28,7 +28,8 @@ This is the Reown Swift SDK repository containing iOS/macOS SDKs for WalletConne
 - App SDK: `ReownAppKit`, `ReownAppKitUI`, `ReownAppKitBackport`
 - Infrastructure: `WalletConnectNetworking`, `HTTPClient`, `WalletConnectKMS` (keys, keychain), `WalletConnectJWT`, `WalletConnectIdentity`, `WalletConnectVerify`, `WalletConnectSigner`
 - Utilities: `Commons`, `JSONRPC`, `WalletConnectUtils`, `Database`, `Events`, `ReownRouter`
-- Yttrium: `YttriumWrapper`, `YttriumUtilsWrapper` wrap the Rust FFI; the version is pinned with `.exact` in `Package.swift`
+- Yttrium: `YttriumWrapper` wraps the Rust FFI; the version is pinned with `.exact` in `Package.swift`. `reown-swift.podspec` stays on `YttriumWrapper` 0.10.59 (CocoaPods trunk is read-only), so `Sources/` must compile against both versions.
+- YttriumUtils (Stacks, Sui, TON, Tron signers in the sample wallet) is not part of the SDK package. `Example/LocalPackages/YttriumUtilsWrapper` vendors it from yttrium's GitHub release assets (binary URL + checksum and `YttriumUtils.swift`, which must come from the same release). Bump Yttrium with `scripts/update-yttrium.sh <version>`, which updates both packages. For a local `../yttrium`, set `yttriumDebug = true` in both `Package.swift` files.
 
 ## Maestro E2E Pay Tests
 
