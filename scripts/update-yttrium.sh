@@ -38,7 +38,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 fetch() {
-  curl -fsSL --retry 3 -o "$TMP/$1" "$BASE_URL/$1" || {
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$TMP/$1" "$BASE_URL/$1" || {
     echo "error: release $VERSION has no asset '$1'" >&2
     exit 1
   }
