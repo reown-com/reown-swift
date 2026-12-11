@@ -1,6 +1,8 @@
 require "json"
 
 package = JSON.parse(File.read(File.join(__dir__, "Sources/WalletConnectRelay/PackageConfig.json")))
+# Frozen: CocoaPods trunk is read-only, so no YttriumWrapper pod newer than 0.10.59 exists.
+# SPM uses the newer version pinned in Package.swift; sources must compile against both.
 yttrium_version = '0.10.59'
 
 Pod::Spec.new do |spec|
