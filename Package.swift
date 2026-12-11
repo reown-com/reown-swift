@@ -2,7 +2,8 @@
 
 import PackageDescription
 
-// Determine if Yttrium should be used in debug (local) mode
+// Determine if Yttrium should be used in debug (local) mode.
+// Keep in step with `yttriumDebug` in Example/LocalPackages/YttriumUtilsWrapper/Package.swift.
 let yttriumDebug = false
 
 
@@ -17,26 +18,18 @@ var dependencies: [Package.Dependency] = [
 if yttriumDebug {
     dependencies.append(.package(path: "../yttrium"))
 } else {
-    dependencies.append(.package(url: "https://github.com/reown-com/yttrium", .exact("0.10.59")))
+    // Bump with scripts/update-yttrium.sh, which also updates the Example's YttriumUtils.
+    // reown-swift.podspec stays on YttriumWrapper 0.10.59: no newer pod is published.
+    dependencies.append(.package(url: "https://github.com/reown-com/yttrium", .exact("0.10.61")))
 }
 
 let yttriumTarget = buildYttriumWrapperTarget()
-
-let yttriumUtilsTarget = buildYttriumUtilsWrapperTarget()
 
 func buildYttriumWrapperTarget() -> Target {
     .target(
         name: "YttriumWrapper",
         dependencies: [.product(name: "Yttrium", package: "yttrium")],
         path: "Sources/YttriumWrapper"
-    )
-}
-
-func buildYttriumUtilsWrapperTarget() -> Target {
-    .target(
-        name: "YttriumUtilsWrapper",
-        dependencies: [.product(name: "YttriumUtils", package: "yttrium")],
-        path: "Sources/YttriumUtilsWrapper"
     )
 }
 
@@ -85,9 +78,6 @@ let package = Package(
         .library(
             name: "YttriumWrapper",
             targets: ["YttriumWrapper"]),
-        .library(
-            name: "YttriumUtilsWrapper",
-            targets: ["YttriumUtilsWrapper"]),
         .library(
             name: "WalletConnectPay",
             targets: ["WalletConnectPay"])
@@ -200,7 +190,6 @@ let package = Package(
             path: "Sources/ReownAppKitBackport"
         ),
         yttriumTarget,
-        yttriumUtilsTarget,
         .target(
             name: "WalletConnectPay",
             dependencies: ["YttriumWrapper"],

@@ -60,8 +60,8 @@
         "repositoryURL": "https://github.com/reown-com/yttrium",
         "state": {
           "branch": null,
-          "revision": "e3dd9f5b53e520c1794802ec93ab84775123fdf9",
-          "version": "0.10.59"
+          "revision": "f4046072d91a05beae45a25d3761178f7d1e6cbb",
+          "version": "0.10.61"
         }
       }
     ]
