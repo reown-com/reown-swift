@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 import TestingUtils
-import WalletConnectKMS
+@testable import WalletConnectKMS
 @testable import WalletConnectRelay
 
 final class ClientIdStorageTests: XCTestCase {
@@ -148,5 +148,101 @@ final class ClientIdStorageTests: XCTestCase {
 
         let privatePart: SigningPrivateKey = try keychain.read(key: storageId)
         XCTAssertEqual(privatePart, clientId)
+    }
+
+    func testCopiesPrivatePartFromLegacyKeychain() throws {
+        let legacyKeychain = KeychainStorageMock()
+        let clientId = try ClientIdStorage(defaults: groupDefaults, keychain: legacyKeychain, logger: ConsoleLoggerMock()).getOrCreateKeyPair()
+        let storageId = clientId.publicKey.rawRepresentation.sha256().toHexString()
+
+        let sut = ClientIdStorage(defaults: groupDefaults, keychain: keychain, legacyKeychain: legacyKeychain, logger: ConsoleLoggerMock())
+
+        XCTAssertEqual(try sut.getOrCreateKeyPair(), clientId)
+        XCTAssertEqual(try keychain.read(key: storageId), clientId)
+        XCTAssertEqual(try legacyKeychain.read(key: storageId), clientId)
+    }
+
+    func testReturnsLegacyPrivatePartWhenCopyFails() throws {
+        let legacyKeychain = KeychainStorageMock()
+        let clientId = try ClientIdStorage(defaults: groupDefaults, keychain: legacyKeychain, logger: ConsoleLoggerMock()).getOrCreateKeyPair()
+        let failingKeychain = KeychainStorageStub(addError: KeychainError(errSecNotAvailable))
+
+        let sut = ClientIdStorage(defaults: groupDefaults, keychain: failingKeychain, legacyKeychain: legacyKeychain, logger: ConsoleLoggerMock())
+
+        XCTAssertEqual(try sut.getOrCreateKeyPair(), clientId)
+        XCTAssertEqual(try sut.getClientId(), clientId.publicKey.did)
+    }
+
+    func testLegacyReadErrorDoesNotCreateNewIdentity() throws {
+        let clientId = try ClientIdStorage(defaults: groupDefaults, keychain: KeychainStorageMock(), logger: ConsoleLoggerMock()).getOrCreateKeyPair()
+        let lockedLegacyKeychain = KeychainStorageStub(readError: KeychainError(errSecInteractionNotAllowed))
+
+        let sut = ClientIdStorage(defaults: groupDefaults, keychain: keychain, legacyKeychain: lockedLegacyKeychain, logger: ConsoleLoggerMock())
+
+        XCTAssertThrowsError(try sut.getOrCreateKeyPair())
+        XCTAssertEqual(groupDefaults.data(forKey: "com.walletconnect.iridium.client_id.public"), clientId.publicKey.rawRepresentation)
+        XCTAssertTrue(keychain.storage.isEmpty)
+    }
+
+    func testCreatesNewIdentityWhenPrivatePartIsInNeitherKeychain() throws {
+        let orphanedPublicPart = SigningPrivateKey().publicKey
+        groupDefaults.set(orphanedPublicPart.rawRepresentation, forKey: "com.walletconnect.iridium.client_id.public")
+
+        let sut = ClientIdStorage(defaults: groupDefaults, keychain: keychain, legacyKeychain: KeychainStorageMock(), logger: ConsoleLoggerMock())
+
+        let clientId = try sut.getOrCreateKeyPair()
+        XCTAssertNotEqual(clientId.publicKey, orphanedPublicPart)
+        XCTAssertEqual(try sut.getClientId(), clientId.publicKey.did)
+    }
+
+    func testStoragesSharingKeychainsReadOneIdentityAfterMigration() throws {
+        let legacyKeychain = KeychainStorageMock()
+        let clientId = try ClientIdStorage(defaults: groupDefaults, keychain: legacyKeychain, logger: ConsoleLoggerMock()).getOrCreateKeyPair().publicKey.did
+        let relayStorage = ClientIdStorage(defaults: groupDefaults, keychain: keychain, legacyKeychain: legacyKeychain, logger: ConsoleLoggerMock())
+        let pushStorage = ClientIdStorage(defaults: groupDefaults, keychain: keychain, legacyKeychain: legacyKeychain, logger: ConsoleLoggerMock())
+
+        XCTAssertEqual(try relayStorage.getClientId(), clientId)
+        XCTAssertEqual(try pushStorage.getClientId(), clientId)
+        XCTAssertEqual(try pushStorage.getOrCreateKeyPair().publicKey.did, clientId)
+    }
+
+    func testMigratesOldStorageKeyFromLegacyKeychain() throws {
+        let legacyKeychain = KeychainStorageMock()
+        let clientId = SigningPrivateKey()
+        try legacyKeychain.add(clientId, forKey: "com.walletconnect.iridium.client_id")
+
+        let sut = ClientIdStorage(defaults: groupDefaults, keychain: keychain, legacyKeychain: legacyKeychain, logger: ConsoleLoggerMock())
+
+        XCTAssertEqual(try sut.getOrCreateKeyPair(), clientId)
+        XCTAssertTrue(legacyKeychain.storage.isEmpty)
+    }
+}
+
+private final class KeychainStorageStub: KeychainStorageProtocol {
+    private let storage = KeychainStorageMock()
+    private let readError: Error?
+    private let addError: Error?
+
+    init(readError: Error? = nil, addError: Error? = nil) {
+        self.readError = readError
+        self.addError = addError
+    }
+
+    func add<T: GenericPasswordConvertible>(_ item: T, forKey key: String) throws {
+        if let addError { throw addError }
+        try storage.add(item, forKey: key)
+    }
+
+    func read<T: GenericPasswordConvertible>(key: String) throws -> T {
+        if let readError { throw readError }
+        return try storage.read(key: key)
+    }
+
+    func delete(key: String) throws {
+        try storage.delete(key: key)
+    }
+
+    func deleteAll() throws {
+        try storage.deleteAll()
     }
 }

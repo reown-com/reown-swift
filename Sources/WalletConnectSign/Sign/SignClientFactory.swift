@@ -25,7 +25,7 @@ public struct SignClientFactory {
         guard let keyValueStorage = UserDefaults(suiteName: groupIdentifier) else {
             fatalError("Could not instantiate UserDefaults for a group identifier \(groupIdentifier)")
         }
-        let keychainStorage = KeychainStorage(serviceIdentifier: "com.walletconnect.sdk", accessGroup: groupIdentifier)
+        let keychainStorage = ClientIdStorage.makeKMSKeychain(defaults: keyValueStorage, accessGroup: groupIdentifier)
 
         let iatProvider = DefaultIATProvider()
 
