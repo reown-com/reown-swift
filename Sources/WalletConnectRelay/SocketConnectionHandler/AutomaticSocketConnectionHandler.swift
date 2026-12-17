@@ -26,12 +26,18 @@ class AutomaticSocketConnectionHandler {
     var requestTimeout: TimeInterval = 15
     let maxImmediateAttempts = 3
     var periodicReconnectionInterval: TimeInterval = 5.0
+    /// How long the socket stays open after the app enters the background, so in-flight requests can finish.
+    var backgroundDisconnectDelay: TimeInterval = 5.0
 
     // MARK: - State Variables (Accessed on syncQueue)
 
     var reconnectionAttempts = 0
     var reconnectionTimer: DispatchSourceTimer?
     var isConnecting = false
+
+    // MARK: - Background State (Accessed on main thread)
+
+    private var backgroundDisconnection: DispatchWorkItem?
 
     // MARK: - Queues
 
@@ -199,13 +205,18 @@ class AutomaticSocketConnectionHandler {
         logger.debug("Setting up app state observing.")
         appStateObserver.onWillEnterBackground = { [weak self] in
             guard let self = self else { return }
-            self.logger.debug("App will enter background. Registering background task.")
+            guard self.socket.isConnected else {
+                self.logger.debug("App entered background with the socket disconnected. No background task needed.")
+                return
+            }
+            self.logger.debug("App entered background. Registering background task.")
             self.registerBackgroundTask()
         }
 
         appStateObserver.onWillEnterForeground = { [weak self] in
             guard let self = self else { return }
             self.logger.debug("App will enter foreground. Reconnecting if needed.")
+            self.cancelBackgroundTask()
             self.reconnectIfNeeded(willEnterForeground: true)
         }
     }
@@ -232,11 +243,26 @@ class AutomaticSocketConnectionHandler {
         backgroundTaskRegistrar.register(name: "Finish Network Tasks") { [weak self] in
             self?.endBackgroundTask()
         }
+        let disconnection = DispatchWorkItem { [weak self] in
+            self?.endBackgroundTask()
+        }
+        backgroundDisconnection?.cancel()
+        backgroundDisconnection = disconnection
+        DispatchQueue.main.asyncAfter(deadline: .now() + backgroundDisconnectDelay, execute: disconnection)
     }
 
     private func endBackgroundTask() {
         logger.debug("Ending background task. Disconnecting socket.")
+        backgroundDisconnection?.cancel()
+        backgroundDisconnection = nil
         socket.disconnect()
+        backgroundTaskRegistrar.invalidate()
+    }
+
+    private func cancelBackgroundTask() {
+        backgroundDisconnection?.cancel()
+        backgroundDisconnection = nil
+        backgroundTaskRegistrar.invalidate()
     }
 
     // MARK: - Reconnection Logic

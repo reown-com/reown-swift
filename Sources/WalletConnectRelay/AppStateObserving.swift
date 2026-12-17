@@ -49,7 +49,7 @@ class AppStateObserver: AppStateObserving {
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(appWillEnterBackground),
-            name: UIApplication.willResignActiveNotification,
+            name: UIApplication.didEnterBackgroundNotification,
             object: nil)
 #endif
     }

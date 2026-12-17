@@ -1,5 +1,8 @@
 import Foundation
 import XCTest
+#if os(iOS)
+import UIKit
+#endif
 @testable import WalletConnectRelay
 
 final class AutomaticSocketConnectionHandlerTests: XCTestCase {
@@ -88,18 +91,74 @@ final class AutomaticSocketConnectionHandlerTests: XCTestCase {
     }
 
     func testRegisterTaskOnEnterBackground() {
+        webSocketSession.connect()
         XCTAssertNil(backgroundTaskRegistrar.completion)
         appStateObserver.onWillEnterBackground?()
         XCTAssertNotNil(backgroundTaskRegistrar.completion)
     }
 
-    func testDisconnectOnEndBackgroundTask() {
+    func testNoTaskOnEnterBackgroundWhenSocketDisconnected() {
+        webSocketSession.isConnected = false
         appStateObserver.onWillEnterBackground?()
+        XCTAssertNil(backgroundTaskRegistrar.completion)
+        XCTAssertEqual(backgroundTaskRegistrar.registerCallCount, 0)
+    }
+
+    func testDisconnectOnEndBackgroundTask() {
         webSocketSession.connect()
+        appStateObserver.onWillEnterBackground?()
         XCTAssertTrue(webSocketSession.isConnected)
         backgroundTaskRegistrar.completion!()
         XCTAssertFalse(webSocketSession.isConnected)
     }
+
+    func testDisconnectsAndEndsTaskAfterBackgroundDelay() {
+        sut.backgroundDisconnectDelay = 0.1
+        webSocketSession.connect()
+        appStateObserver.onWillEnterBackground?()
+        XCTAssertTrue(webSocketSession.isConnected)
+        XCTAssertEqual(backgroundTaskRegistrar.invalidateCallCount, 0)
+
+        let expectation = XCTestExpectation(description: "Socket should disconnect after the background delay")
+        webSocketSession.onDisconnect = { _ in
+            expectation.fulfill()
+        }
+
+        wait(for: [expectation], timeout: 2.0)
+        XCTAssertFalse(webSocketSession.isConnected)
+        XCTAssertEqual(backgroundTaskRegistrar.invalidateCallCount, 1)
+    }
+
+    func testEnterForegroundCancelsBackgroundDisconnect() {
+        sut.backgroundDisconnectDelay = 0.2
+        webSocketSession.connect()
+        appStateObserver.onWillEnterBackground?()
+        appStateObserver.onWillEnterForeground?()
+        XCTAssertEqual(backgroundTaskRegistrar.invalidateCallCount, 1)
+
+        let expectation = XCTestExpectation(description: "Socket should not disconnect after returning to foreground")
+        expectation.isInverted = true
+        webSocketSession.onDisconnect = { _ in
+            expectation.fulfill()
+        }
+
+        wait(for: [expectation], timeout: 0.5)
+        XCTAssertTrue(webSocketSession.isConnected)
+    }
+
+#if os(iOS)
+    func testAppStateObserverReportsBackgroundOnDidEnterBackgroundOnly() {
+        let observer = AppStateObserver()
+        var backgroundCallCount = 0
+        observer.onWillEnterBackground = { backgroundCallCount += 1 }
+
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        XCTAssertEqual(backgroundCallCount, 0)
+
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        XCTAssertEqual(backgroundCallCount, 1)
+    }
+#endif
 
     func testReconnectOnDisconnectForeground() async {
         subscriptionsTracker.isSubscribedReturnValue = true // Simulate that there are active subscriptions
